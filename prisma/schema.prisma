@@ -1,0 +1,316 @@
+// backend/prisma/schema.prisma - ОНОВЛЕНА ВЕРСІЯ
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Enums
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  BANNED
+  INACTIVE
+}
+
+enum OrderStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CREDIT_CARD
+  DEBIT_CARD
+  PAYPAL
+  CRYPTOCURRENCY
+  BANK_TRANSFER
+}
+
+enum NotificationType {
+  ORDER_CONFIRMATION
+  PAYMENT_SUCCESS
+  NEW_GAME_RELEASE
+  PROMOTION
+  SYSTEM_MESSAGE
+}
+
+// User Model (Base)
+model User {
+  id               String        @id @default(uuid())
+  username         String        @unique
+  email            String        @unique
+  passwordHash     String
+  registrationDate DateTime      @default(now())
+  lastLoginDate    DateTime?
+  accountStatus    AccountStatus @default(ACTIVE)
+  balance          Float         @default(0)
+  
+  // Discriminator for inheritance
+  userType         String        // "CUSTOMER" or "ADMIN"
+  
+  // Customer specific fields
+  customerLevel    String?
+  loyaltyPoints    Int           @default(0)
+  
+  // Admin specific fields
+  adminLevel       String?
+  permissions      String[]      @default([])
+  
+  // Relations
+  shoppingCart     ShoppingCart?
+  library          Library?
+  orders           Order[]
+  reviews          Review[]
+  notifications    Notification[]
+  wishlist         WishlistItem[]
+  
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@map("users")
+}
+
+// Game Model
+model Game {
+  id                 String             @id @default(uuid())
+  title              String
+  description        String
+  genre              String
+  developer          String
+  publisher          String
+  releaseDate        DateTime
+  price              Float
+  discountPrice      Float?
+  rating             Float              @default(0)
+  downloadSize       BigInt             // bytes
+  coverImage         String
+  screenshots        String[]           @default([])
+  videoTrailer       String?
+  ageRating          String
+  
+  // Relations
+  systemRequirements SystemRequirements?
+  cartItems          CartItem[]
+  orderItems         OrderItem[]
+  libraryGames       LibraryGame[]
+  reviews            Review[]
+  promotions         PromotionGame[]
+  wishlistItems      WishlistItem[]
+  
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  @@map("games")
+}
+
+// System Requirements (1-to-1 with Game)
+model SystemRequirements {
+  id            String @id @default(uuid())
+  gameId        String @unique
+  game          Game   @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  
+  minOS         String
+  minProcessor  String
+  minRAM        String
+  minStorage    String
+  minGraphics   String
+  
+  recOS         String
+  recProcessor  String
+  recRAM        String
+  recStorage    String
+  recGraphics   String
+
+  @@map("system_requirements")
+}
+
+// Shopping Cart
+model ShoppingCart {
+  id          String     @id @default(uuid())
+  userId      String     @unique
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  totalAmount Float      @default(0)
+  createdDate DateTime   @default(now())
+  items       CartItem[]
+
+  @@map("shopping_carts")
+}
+
+// Cart Item
+model CartItem {
+  id          String       @id @default(uuid())
+  cartId      String
+  cart        ShoppingCart @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  gameId      String
+  game        Game         @relation(fields: [gameId], references: [id])
+  price       Float
+  addedDate   DateTime     @default(now())
+
+  @@map("cart_items")
+}
+
+// Order
+model Order {
+  id            String      @id @default(uuid())
+  userId        String
+  user          User        @relation(fields: [userId], references: [id])
+  orderDate     DateTime    @default(now())
+  totalAmount   Float
+  orderStatus   OrderStatus @default(PENDING)
+  paymentMethod String
+  
+  items         OrderItem[]
+  payment       Payment?
+  
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@map("orders")
+}
+
+// Order Item
+model OrderItem {
+  id           String   @id @default(uuid())
+  orderId      String
+  order        Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  gameId       String
+  game         Game     @relation(fields: [gameId], references: [id])
+  price        Float
+  purchaseDate DateTime @default(now())
+
+  @@map("order_items")
+}
+
+// Payment
+model Payment {
+  id              String        @id @default(uuid())
+  orderId         String        @unique
+  order           Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  amount          Float
+  paymentMethod   PaymentMethod
+  paymentStatus   PaymentStatus @default(PENDING)
+  transactionDate DateTime      @default(now())
+  transactionId   String?       @unique
+  
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@map("payments")
+}
+
+// Library
+model Library {
+  id     String        @id @default(uuid())
+  userId String        @unique
+  user   User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  games  LibraryGame[]
+
+  @@map("libraries")
+}
+
+// Library Game
+model LibraryGame {
+  id             String    @id @default(uuid())
+  libraryId      String
+  library        Library   @relation(fields: [libraryId], references: [id], onDelete: Cascade)
+  gameId         String
+  game           Game      @relation(fields: [gameId], references: [id])
+  purchaseDate   DateTime  @default(now())
+  lastPlayedDate DateTime?
+  playTime       Int       @default(0) // minutes
+  isInstalled    Boolean   @default(false)
+
+  @@unique([libraryId, gameId])
+  @@map("library_games")
+}
+
+// Review
+model Review {
+  id                 String   @id @default(uuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id])
+  gameId             String
+  game               Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  rating             Int      // 1-5
+  comment            String
+  reviewDate         DateTime @default(now())
+  helpfulCount       Int      @default(0)
+  isVerifiedPurchase Boolean  @default(false)
+  
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([userId, gameId])
+  @@map("reviews")
+}
+
+// Promotion
+model Promotion {
+  id                 String          @id @default(uuid())
+  title              String
+  description        String
+  discountPercentage Float
+  startDate          DateTime
+  endDate            DateTime
+  isActive           Boolean         @default(true)
+  
+  games              PromotionGame[]
+  
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  @@map("promotions")
+}
+
+// Promotion-Game junction table (many-to-many)
+model PromotionGame {
+  id          String    @id @default(uuid())
+  promotionId String
+  promotion   Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+  gameId      String
+  game        Game      @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@unique([promotionId, gameId])
+  @@map("promotion_games")
+}
+
+// Notification
+model Notification {
+  id               String           @id @default(uuid())
+  userId           String
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  message          String
+  notificationType NotificationType
+  createdDate      DateTime         @default(now())
+  isRead           Boolean          @default(false)
+
+  @@map("notifications")
+}
+
+// Wishlist Item
+model WishlistItem {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  gameId    String
+  game      Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  addedDate DateTime @default(now())
+
+  @@unique([userId, gameId])
+  @@map("wishlist_items")
+}
