@@ -1,7 +1,6 @@
-// backend/prisma/seed.ts - ОНОВЛЕНА ВЕРСІЯ
-
 import { PrismaClient } from '@prisma/client';
 import { hashPassword } from '../src/utils/auth';
+import { CustomerLevel } from '@prisma/client';
 
 const prisma = new PrismaClient();
 
@@ -35,7 +34,7 @@ async function main() {
       email: 'admin@gamestore.com',
       passwordHash: adminPassword,
       userType: 'ADMIN',
-      adminLevel: 'SUPER_ADMIN',
+      adminLevel: 1,
       permissions: ['ALL'],
       balance: 0,
     },
@@ -51,7 +50,7 @@ async function main() {
       email: 'user@gamestore.com',
       passwordHash: userPassword,
       userType: 'CUSTOMER',
-      customerLevel: 'BRONZE',
+      customerLevel: CustomerLevel.BRONZE,
       loyaltyPoints: 150,
       balance: 100,
     },
@@ -63,7 +62,7 @@ async function main() {
       email: 'jane@gamestore.com',
       passwordHash: userPassword,
       userType: 'CUSTOMER',
-      customerLevel: 'SILVER',
+      customerLevel: CustomerLevel.SILVER,
       loyaltyPoints: 500,
       balance: 250,
     },
@@ -84,7 +83,7 @@ async function main() {
       genre: 'Action',
       developer: 'CD Projekt Red',
       publisher: 'CD Projekt',
-      releaseDate: new Date('2024-01-15'),
+      releasedAt: new Date('2024-01-15'),
       price: 59.99,
       discountPrice: 49.99,
       rating: 4.5,
@@ -115,7 +114,7 @@ async function main() {
       genre: 'RPG',
       developer: 'Square Enix',
       publisher: 'Square Enix',
-      releaseDate: new Date('2024-02-20'),
+      releasedAt: new Date('2024-02-20'),
       price: 49.99,
       rating: 4.8,
       downloadSize: BigInt(50000000000),
@@ -141,7 +140,7 @@ async function main() {
       genre: 'Adventure',
       developer: 'Hello Games',
       publisher: 'Hello Games',
-      releaseDate: new Date('2024-03-10'),
+      releasedAt: new Date('2024-03-10'),
       price: 39.99,
       rating: 4.2,
       downloadSize: BigInt(15000000000),
@@ -212,8 +211,8 @@ async function main() {
       title: 'Spring Sale',
       description: 'Get 20% off on selected games!',
       discountPercentage: 20,
-      startDate: new Date(),
-      endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // 30 days
+      startAt: new Date(),
+      endAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // 30 days
       isActive: true,
     },
   });
@@ -242,7 +241,7 @@ async function main() {
       totalAmount: 49.99,
       orderStatus: 'COMPLETED',
       paymentMethod: 'CREDIT_CARD',
-      orderItems: {
+      items: {
         create: [
           {
             gameId: createdGames[0].id,
@@ -276,7 +275,7 @@ async function main() {
         gameId: createdGames[0].id,
         playTime: 120, // 2 hours
         isInstalled: true,
-        lastPlayedDate: new Date(),
+        lastPlayedAt: new Date(),
       },
     });
   }

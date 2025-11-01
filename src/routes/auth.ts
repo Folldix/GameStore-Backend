@@ -1,4 +1,4 @@
-// backend/src/routes/auth.ts
+// backend/src/routes/auth.ts - V2 ВИПРАВЛЕНО
 
 import { Router, Request, Response, NextFunction } from 'express';
 import { PrismaClient } from '@prisma/client';
@@ -8,7 +8,6 @@ import { hashPassword, comparePassword, generateToken } from '../utils/auth';
 const router = Router();
 const prisma = new PrismaClient();
 
-// Validation schemas
 const registerSchema = z.object({
   username: z.string().min(3, 'Username must be at least 3 characters'),
   email: z.string().email('Invalid email address'),
@@ -25,7 +24,6 @@ router.post('/register', async (req: Request, res: Response, next: NextFunction)
   try {
     const { username, email, password } = registerSchema.parse(req.body);
 
-    // Check if user already exists
     const existingUser = await prisma.user.findFirst({
       where: {
         OR: [
@@ -46,20 +44,18 @@ router.post('/register', async (req: Request, res: Response, next: NextFunction)
       }
     }
 
-    // Hash password
     const passwordHash = await hashPassword(password);
 
-    // Create user
     const user = await prisma.user.create({
       data: {
         username,
         email,
         passwordHash,
+        userType: 'CUSTOMER', // v2: використовуємо userType
       },
     });
 
-    // Generate token
-    const token = generateToken(user.id, user.role);
+    const token = generateToken(user.id, user.userType);
 
     res.status(201).json({
       token,
@@ -67,7 +63,7 @@ router.post('/register', async (req: Request, res: Response, next: NextFunction)
         id: user.id,
         username: user.username,
         email: user.email,
-        role: user.role,
+        role: user.userType, // Для сумісності з frontend (який очікує role)
       },
     });
   } catch (error) {
@@ -80,7 +76,6 @@ router.post('/login', async (req: Request, res: Response, next: NextFunction) =>
   try {
     const { email, password } = loginSchema.parse(req.body);
 
-    // Find user
     const user = await prisma.user.findUnique({
       where: { email },
     });
@@ -90,7 +85,6 @@ router.post('/login', async (req: Request, res: Response, next: NextFunction) =>
       return;
     }
 
-    // Verify password
     const isValidPassword = await comparePassword(password, user.passwordHash);
 
     if (!isValidPassword) {
@@ -98,8 +92,7 @@ router.post('/login', async (req: Request, res: Response, next: NextFunction) =>
       return;
     }
 
-    // Generate token
-    const token = generateToken(user.id, user.role);
+    const token = generateToken(user.id, user.userType);
 
     res.json({
       token,
@@ -107,7 +100,7 @@ router.post('/login', async (req: Request, res: Response, next: NextFunction) =>
         id: user.id,
         username: user.username,
         email: user.email,
-        role: user.role,
+        role: user.userType, // Для сумісності з frontend
       },
     });
   } catch (error) {

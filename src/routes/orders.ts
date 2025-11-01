@@ -1,20 +1,20 @@
-// backend/src/routes/orders.ts
+// backend/src/routes/orders.ts - V2 ВИПРАВЛЕНО
 
 import { Router, Response, NextFunction } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { Decimal } from '@prisma/client/runtime/library';
 
 const router = Router();
 const prisma = new PrismaClient();
 
-// Validation schema
 const checkoutSchema = z.object({
   items: z.array(
     z.object({
-      gameId: z.string().uuid('Invalid game ID'),
+      gameId: z.string().uuid(),
     })
-  ).min(1, 'At least one item is required'),
+  ).min(1),
 });
 
 // GET /api/orders/my-orders - Get user's orders
@@ -30,18 +30,18 @@ router.get(
           userId,
         },
         include: {
-          orderItems: {
+          items: { // v2: orderItems (не items)
             include: {
               game: {
                 include: {
-                  genre: true,
+                  systemRequirements: true,
                 },
               },
             },
           },
         },
         orderBy: {
-          purchaseDate: 'desc',
+          orderedAt: 'desc', // v2: orderDate (не purchaseDate)
         },
       });
 
@@ -61,10 +61,8 @@ router.post(
       const userId = req.user!.userId;
       const { items } = checkoutSchema.parse(req.body);
 
-      // Get unique game IDs
       const gameIds = [...new Set(items.map(item => item.gameId))];
 
-      // Fetch all games
       const games = await prisma.game.findMany({
         where: {
           id: {
@@ -73,33 +71,35 @@ router.post(
         },
       });
 
-      // Validate all games exist
       if (games.length !== gameIds.length) {
         res.status(400).json({ error: 'One or more games not found' });
         return;
       }
 
-      // Calculate total amount
-      const totalAmount = games.reduce((sum, game) => sum + game.price, 0);
-
-      // Create order with order items
+      const totalAmount: Decimal = games.reduce(
+        (sum: Decimal, game) => sum.add(game.price),
+        new Decimal(0)
+      );
+      
       const order = await prisma.order.create({
         data: {
           userId,
           totalAmount,
-          orderItems: {
+          orderStatus: 'PENDING',
+          paymentMethod: 'CREDIT_CARD',
+          items: { // v2: orderItems (не items)
             create: games.map(game => ({
               gameId: game.id,
-              priceAtPurchase: game.price,
+              price: game.price,
             })),
           },
         },
         include: {
-          orderItems: {
+          items: { // v2: orderItems
             include: {
               game: {
                 include: {
-                  genre: true,
+                  systemRequirements: true,
                 },
               },
             },
@@ -114,7 +114,7 @@ router.post(
   }
 );
 
-// GET /api/orders/:id - Get single order (own orders only)
+// GET /api/orders/:id - Get single order
 router.get(
   '/:id',
   authenticate,
@@ -126,14 +126,14 @@ router.get(
       const order = await prisma.order.findFirst({
         where: {
           id,
-          userId, // Ensure user can only access their own orders
+          userId,
         },
         include: {
-          orderItems: {
+          items: { // v2: orderItems
             include: {
               game: {
                 include: {
-                  genre: true,
+                  systemRequirements: true,
                 },
               },
             },

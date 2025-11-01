@@ -30,7 +30,7 @@ router.get(
           },
         },
         orderBy: {
-          addedDate: 'desc',
+          addedAt: 'desc',
         },
       });
 

@@ -27,7 +27,7 @@ router.get(
               },
             },
             orderBy: {
-              purchaseDate: 'desc',
+              purchasedAt: 'desc',
             },
           },
         },
@@ -142,7 +142,7 @@ router.patch(
           playTime: {
             increment: playTime || 0,
           },
-          lastPlayedDate: new Date(),
+          lastPlayedAt: new Date(),
         },
         include: {
           game: true,

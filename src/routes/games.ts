@@ -1,4 +1,4 @@
-// backend/src/routes/games.ts
+// backend/src/routes/games.ts - V2 ВИПРАВЛЕНО
 
 import { Router, Request, Response, NextFunction } from 'express';
 import { PrismaClient } from '@prisma/client';
@@ -8,14 +8,20 @@ import { authenticate, isAdmin, AuthRequest } from '../middleware/auth';
 const router = Router();
 const prisma = new PrismaClient();
 
-// Validation schema
+// Validation schema для v2
 const gameSchema = z.object({
-  title: z.string().min(1, 'Title is required'),
-  description: z.string().min(1, 'Description is required'),
-  price: z.number().positive('Price must be positive'),
-  genreId: z.string().uuid('Invalid genre ID'),
-  releaseDate: z.string().datetime('Invalid date format'),
-  coverImageUrl: z.string().url('Invalid URL format'),
+  title: z.string().min(1),
+  description: z.string().min(1),
+  price: z.number().positive(),
+  genre: z.string().uuid(), // v2: genreId замість genre string
+  developer: z.string().min(1),
+  publisher: z.string().min(1),
+  releaseDate: z.string().datetime(),
+  downloadSize: z.number().positive(),
+  coverImage: z.string().url(),
+  screenshots: z.array(z.string().url()).optional(),
+  videoTrailer: z.string().url().optional(),
+  ageRating: z.string(),
 });
 
 // GET /api/games - Get all games (public)
@@ -24,15 +30,9 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     const { genre } = req.query;
 
     const games = await prisma.game.findMany({
-      where: genre
-        ? {
-            genre: {
-              name: genre as string,
-            },
-          }
-        : undefined,
+      where: genre ? {genre: genre as string} : undefined,
       include: {
-        genre: true,
+        systemRequirements: true, // v2: include systemRequirements
       },
       orderBy: {
         createdAt: 'desc',
@@ -53,7 +53,7 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
     const game = await prisma.game.findUnique({
       where: { id },
       include: {
-        genre: true,
+        systemRequirements: true, // v2: include
       },
     });
 
@@ -77,23 +77,23 @@ router.post(
     try {
       const data = gameSchema.parse(req.body);
 
-      // Verify genre exists
-      const genreExists = await prisma.genre.findUnique({
-        where: { id: data.genreId },
-      });
-
-      if (!genreExists) {
-        res.status(400).json({ error: 'Genre not found' });
-        return;
-      }
-
       const game = await prisma.game.create({
         data: {
-          ...data,
-          releaseDate: new Date(data.releaseDate),
+          title: data.title,
+          description: data.description,
+          price: data.price,
+          genre: data.genre, // v2: через foreign key
+          developer: data.developer,
+          publisher: data.publisher,
+          releasedAt: new Date(data.releaseDate),
+          downloadSize: BigInt(data.downloadSize),
+          coverImage: data.coverImage,
+          screenshots: data.screenshots || [],
+          videoTrailer: data.videoTrailer,
+          ageRating: data.ageRating,
         },
         include: {
-          genre: true,
+          systemRequirements: true,
         },
       });
 
@@ -114,7 +114,6 @@ router.put(
       const { id } = req.params;
       const data = gameSchema.partial().parse(req.body);
 
-      // Check if game exists
       const existingGame = await prisma.game.findUnique({
         where: { id },
       });
@@ -124,25 +123,19 @@ router.put(
         return;
       }
 
-      // If genreId is provided, verify it exists
-      if (data.genreId) {
-        const genreExists = await prisma.genre.findUnique({
-          where: { id: data.genreId },
-        });
-
-        if (!genreExists) {
-          res.status(400).json({ error: 'Genre not found' });
-          return;
-        }
+      const updateData: any = { ...data };
+      if (data.releaseDate) {
+        updateData.releaseDate = new Date(data.releaseDate);
+      }
+      if (data.downloadSize) {
+        updateData.downloadSize = BigInt(data.downloadSize);
       }
 
       const game = await prisma.game.update({
         where: { id },
-        data: data.releaseDate
-          ? { ...data, releaseDate: new Date(data.releaseDate) }
-          : data,
+        data: updateData,
         include: {
-          genre: true,
+          systemRequirements: true,
         },
       });
 

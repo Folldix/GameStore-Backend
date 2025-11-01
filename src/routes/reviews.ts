@@ -17,7 +17,7 @@ const reviewSchema = z.object({
 // GET /api/reviews/game/:gameId - Get reviews for a game
 router.get(
   '/game/:gameId',
-  async (req: Response, res: Response, next: NextFunction) => {
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const { gameId } = req.params;
 
@@ -96,7 +96,7 @@ router.post(
           gameId,
           rating,
           comment,
-          isVerifiedPurchase,
+          isVerifiedPurchase: isVerifiedPurchase || false,
         },
         include: {
           user: {

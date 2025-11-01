@@ -1,7 +1,8 @@
+// backend/src/middleware/errorHandler.ts
+
 import { Request, Response, NextFunction } from 'express';
-import { z, ZodError } from 'zod';
+import { ZodError } from 'zod';
 import { Prisma } from '@prisma/client';
-import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 
 export const errorHandler = (
   error: Error,
@@ -15,7 +16,7 @@ export const errorHandler = (
   if (error instanceof ZodError) {
     res.status(400).json({
       error: 'Validation error',
-      details: error.errors.map(err => ({
+      details: error.issues.map((err) => ({
         field: err.path.join('.'),
         message: err.message,
       })),
@@ -24,7 +25,7 @@ export const errorHandler = (
   }
 
   // Prisma errors
-  if (error instanceof PrismaClientKnownRequestError) {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
     // Unique constraint violation
     if (error.code === 'P2002') {
       res.status(400).json({

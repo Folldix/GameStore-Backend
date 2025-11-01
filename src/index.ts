@@ -1,4 +1,6 @@
-// backend/src/index.ts - ОНОВЛЕНА ВЕРСІЯ
+(BigInt.prototype as any).toJSON = function () {
+  return this.toString();
+};
 
 import express, { Application } from 'express';
 import cors from 'cors';

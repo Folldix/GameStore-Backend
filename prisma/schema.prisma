@@ -49,26 +49,39 @@ enum NotificationType {
   SYSTEM_MESSAGE
 }
 
+enum UserType {
+  CUSTOMER
+  ADMIN
+}
+
+enum CustomerLevel {
+  NONE
+  BRONZE
+  SILVER
+  GOLD
+  PLATINUM
+  DIAMOND
+}
+
 // User Model (Base)
 model User {
   id               String        @id @default(uuid())
   username         String        @unique
   email            String        @unique
   passwordHash     String
-  registrationDate DateTime      @default(now())
-  lastLoginDate    DateTime?
+  lastLoginAt      DateTime?
   accountStatus    AccountStatus @default(ACTIVE)
   balance          Float         @default(0)
   
   // Discriminator for inheritance
-  userType         String        // "CUSTOMER" or "ADMIN"
+  userType         UserType           // "CUSTOMER" or "ADMIN"
   
   // Customer specific fields
-  customerLevel    String?
+  customerLevel    CustomerLevel?
   loyaltyPoints    Int           @default(0)
   
   // Admin specific fields
-  adminLevel       String?
+  adminLevel       Int?
   permissions      String[]      @default([])
   
   // Relations
@@ -93,9 +106,9 @@ model Game {
   genre              String
   developer          String
   publisher          String
-  releaseDate        DateTime
-  price              Float
-  discountPrice      Float?
+  releasedAt         DateTime
+  price              Decimal            @db.Decimal(9, 2)
+  discountPrice      Decimal?           @db.Decimal(9, 2)
   rating             Float              @default(0)
   downloadSize       BigInt             // bytes
   coverImage         String
@@ -144,8 +157,8 @@ model ShoppingCart {
   id          String     @id @default(uuid())
   userId      String     @unique
   user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  totalAmount Float      @default(0)
-  createdDate DateTime   @default(now())
+  totalAmount Decimal    @db.Decimal(9, 2) @default(0.00)
+  createdAt   DateTime   @default(now())
   items       CartItem[]
 
   @@map("shopping_carts")
@@ -158,7 +171,7 @@ model CartItem {
   cart        ShoppingCart @relation(fields: [cartId], references: [id], onDelete: Cascade)
   gameId      String
   game        Game         @relation(fields: [gameId], references: [id])
-  price       Float
+  price       Decimal      @db.Decimal(9, 2)
   addedDate   DateTime     @default(now())
 
   @@map("cart_items")
@@ -169,10 +182,10 @@ model Order {
   id            String      @id @default(uuid())
   userId        String
   user          User        @relation(fields: [userId], references: [id])
-  orderDate     DateTime    @default(now())
-  totalAmount   Float
+  orderedAt     DateTime    @default(now())
+  totalAmount   Decimal     @db.Decimal(9, 2)
   orderStatus   OrderStatus @default(PENDING)
-  paymentMethod String
+  paymentMethod PaymentMethod
   
   items         OrderItem[]
   payment       Payment?
@@ -190,8 +203,8 @@ model OrderItem {
   order        Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   gameId       String
   game         Game     @relation(fields: [gameId], references: [id])
-  price        Float
-  purchaseDate DateTime @default(now())
+  price        Decimal  @db.Decimal(9, 2)
+  purchasedAt  DateTime @default(now())
 
   @@map("order_items")
 }
@@ -230,8 +243,8 @@ model LibraryGame {
   library        Library   @relation(fields: [libraryId], references: [id], onDelete: Cascade)
   gameId         String
   game           Game      @relation(fields: [gameId], references: [id])
-  purchaseDate   DateTime  @default(now())
-  lastPlayedDate DateTime?
+  purchasedAt    DateTime  @default(now())
+  lastPlayedAt   DateTime?
   playTime       Int       @default(0) // minutes
   isInstalled    Boolean   @default(false)
 
@@ -265,8 +278,8 @@ model Promotion {
   title              String
   description        String
   discountPercentage Float
-  startDate          DateTime
-  endDate            DateTime
+  startAt           DateTime
+  endAt             DateTime
   isActive           Boolean         @default(true)
   
   games              PromotionGame[]
@@ -296,7 +309,7 @@ model Notification {
   user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   message          String
   notificationType NotificationType
-  createdDate      DateTime         @default(now())
+  createdAt      DateTime         @default(now())
   isRead           Boolean          @default(false)
 
   @@map("notifications")
@@ -309,7 +322,7 @@ model WishlistItem {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   gameId    String
   game      Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
-  addedDate DateTime @default(now())
+  addedAt   DateTime @default(now())
 
   @@unique([userId, gameId])
   @@map("wishlist_items")
