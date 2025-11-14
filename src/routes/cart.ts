@@ -56,6 +56,60 @@ router.get(
         });
       }
 
+      // Get user's library to check for owned games
+      const library = await prisma.library.findUnique({
+        where: { userId },
+        include: {
+          games: {
+            select: {
+              gameId: true,
+            },
+          },
+        },
+      });
+
+      // Get all owned game IDs
+      const ownedGameIds = new Set(
+        library?.games.map(lg => lg.gameId) || []
+      );
+
+      // Filter out owned games from cart items
+      const itemsToDelete: string[] = [];
+      let totalToSubtract = 0;
+      const filteredItems = cart.items.filter(item => {
+        if (ownedGameIds.has(item.gameId)) {
+          itemsToDelete.push(item.id);
+          totalToSubtract += Number(item.price);
+          return false;
+        }
+        return true;
+      });
+
+      // Delete owned games from cart
+      if (itemsToDelete.length > 0) {
+        await prisma.cartItem.deleteMany({
+          where: {
+            id: {
+              in: itemsToDelete,
+            },
+          },
+        });
+
+        // Update cart total
+        const updatedCart = await prisma.shoppingCart.update({
+          where: { id: cart.id },
+          data: {
+            totalAmount: {
+              decrement: totalToSubtract,
+            },
+          },
+        });
+
+        // Update cart object for response
+        cart.items = filteredItems;
+        cart.totalAmount = updatedCart.totalAmount;
+      }
+
       res.json(cart);
     } catch (error) {
       next(error);

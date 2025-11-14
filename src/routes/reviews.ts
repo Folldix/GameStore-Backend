@@ -1,9 +1,10 @@
 // backend/src/routes/reviews.ts - НОВИЙ МАРШРУТ
 
-import { Router, Response, NextFunction } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { verifyToken } from '../utils/auth';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -14,12 +15,29 @@ const reviewSchema = z.object({
   comment: z.string().min(10, 'Comment must be at least 10 characters'),
 });
 
+// Optional auth helper
+const optionalAuth = (req: Request): { userId: string | null } => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader) return { userId: null };
+    
+    const token = authHeader.split(' ')[1];
+    if (!token) return { userId: null };
+    
+    const decoded = verifyToken(token);
+    return { userId: decoded.userId };
+  } catch {
+    return { userId: null };
+  }
+};
+
 // GET /api/reviews/game/:gameId - Get reviews for a game
 router.get(
   '/game/:gameId',
-  async (req: AuthRequest, res: Response, next: NextFunction) => {
+  async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { gameId } = req.params;
+      const { userId } = optionalAuth(req);
 
       const reviews = await prisma.review.findMany({
         where: { gameId },
@@ -30,13 +48,30 @@ router.get(
               username: true,
             },
           },
+          helpfulVotes: userId
+            ? {
+                where: { userId },
+                select: {
+                  id: true,
+                },
+              }
+            : undefined,
         },
         orderBy: {
           reviewDate: 'desc',
         },
       });
 
-      res.json(reviews);
+      // Add isLiked flag for each review
+      const reviewsWithLiked = reviews.map((review) => {
+        const { helpfulVotes, ...reviewData } = review;
+        return {
+          ...reviewData,
+          isLiked: userId ? (helpfulVotes && helpfulVotes.length > 0) : false,
+        };
+      });
+
+      res.json(reviewsWithLiked);
     } catch (error) {
       next(error);
     }
@@ -247,24 +282,84 @@ router.delete(
   }
 );
 
-// POST /api/reviews/:reviewId/helpful - Mark review as helpful
+// POST /api/reviews/:reviewId/helpful - Toggle helpful vote (like/unlike)
 router.post(
   '/:reviewId/helpful',
   authenticate,
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const { reviewId } = req.params;
+      const userId = req.user!.userId;
 
-      const review = await prisma.review.update({
-        where: { id: reviewId },
-        data: {
-          helpfulCount: {
-            increment: 1,
+      // Check if user already voted
+      const existingVote = await prisma.reviewHelpfulVote.findUnique({
+        where: {
+          userId_reviewId: {
+            userId,
+            reviewId,
           },
         },
       });
 
-      res.json(review);
+      if (existingVote) {
+        // Remove vote (unlike)
+        await prisma.reviewHelpfulVote.delete({
+          where: {
+            userId_reviewId: {
+              userId,
+              reviewId,
+            },
+          },
+        });
+
+        // Decrement helpful count
+        const review = await prisma.review.update({
+          where: { id: reviewId },
+          data: {
+            helpfulCount: {
+              decrement: 1,
+            },
+          },
+          include: {
+            helpfulVotes: {
+              where: { userId },
+            },
+          },
+        });
+
+        res.json({
+          ...review,
+          isLiked: false,
+        });
+      } else {
+        // Add vote (like)
+        await prisma.reviewHelpfulVote.create({
+          data: {
+            userId,
+            reviewId,
+          },
+        });
+
+        // Increment helpful count
+        const review = await prisma.review.update({
+          where: { id: reviewId },
+          data: {
+            helpfulCount: {
+              increment: 1,
+            },
+          },
+          include: {
+            helpfulVotes: {
+              where: { userId },
+            },
+          },
+        });
+
+        res.json({
+          ...review,
+          isLiked: true,
+        });
+      }
     } catch (error) {
       next(error);
     }

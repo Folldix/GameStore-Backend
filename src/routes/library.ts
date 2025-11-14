@@ -51,6 +51,73 @@ router.get(
         });
       }
 
+      // Sync library with completed orders - add games from orders that aren't in library
+      const allOrders = await prisma.order.findMany({
+        where: {
+          userId,
+        },
+        include: {
+          items: {
+            include: {
+              game: true,
+            },
+          },
+        },
+      });
+
+      // Get all game IDs already in library
+      const libraryGameIds = new Set(library.games.map(lg => lg.gameId));
+
+      // Add games from orders that aren't in library
+      // Process all orders with COMPLETED status
+      const gamesToAdd = [];
+      for (const order of allOrders) {
+        // Only process COMPLETED orders
+        if (order.orderStatus === 'COMPLETED') {
+          for (const orderItem of order.items) {
+            if (!libraryGameIds.has(orderItem.gameId)) {
+              gamesToAdd.push({
+                libraryId: library.id,
+                gameId: orderItem.gameId,
+                purchasedAt: order.orderedAt,
+              });
+              libraryGameIds.add(orderItem.gameId);
+            }
+          }
+        }
+      }
+
+      // Add all games in batch
+      if (gamesToAdd.length > 0) {
+        try {
+          await prisma.libraryGame.createMany({
+            data: gamesToAdd,
+            skipDuplicates: true,
+          });
+        } catch (error) {
+          // Silently continue if sync fails
+        }
+      }
+
+      // Reload library with all games
+      library = await prisma.library.findUnique({
+        where: { userId },
+        include: {
+          games: {
+            include: {
+              game: {
+                include: {
+                  systemRequirements: true,
+                },
+              },
+            },
+            orderBy: {
+              purchasedAt: 'desc',
+            },
+          },
+        },
+      });
+
       res.json(library);
     } catch (error) {
       next(error);

@@ -4,6 +4,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { hashPassword, comparePassword, generateToken } from '../utils/auth';
+import { authenticate, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -64,6 +65,8 @@ router.post('/register', async (req: Request, res: Response, next: NextFunction)
         username: user.username,
         email: user.email,
         role: user.userType, // Для сумісності з frontend (який очікує role)
+        balance: user.balance,
+        createdAt: user.createdAt.toISOString(),
       },
     });
   } catch (error) {
@@ -101,7 +104,39 @@ router.post('/login', async (req: Request, res: Response, next: NextFunction) =>
         username: user.username,
         email: user.email,
         role: user.userType, // Для сумісності з frontend
+        balance: user.balance,
+        createdAt: user.createdAt.toISOString(),
       },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/auth/me - Get current user profile
+router.get('/me', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.userId;
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+    });
+
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    res.json({
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      role: user.userType, // Для сумісності з frontend
+      balance: user.balance,
+      createdAt: user.createdAt.toISOString(),
+      userType: user.userType,
+      customerLevel: user.customerLevel,
+      loyaltyPoints: user.loyaltyPoints,
     });
   } catch (error) {
     next(error);

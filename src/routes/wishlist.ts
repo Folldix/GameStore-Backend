@@ -20,7 +20,25 @@ router.get(
     try {
       const userId = req.user!.userId;
 
-      const wishlistItems = await prisma.wishlistItem.findMany({
+      // Get user's library to check for owned games
+      const library = await prisma.library.findUnique({
+        where: { userId },
+        include: {
+          games: {
+            select: {
+              gameId: true,
+            },
+          },
+        },
+      });
+
+      // Get all owned game IDs
+      const ownedGameIds = new Set(
+        library?.games.map(lg => lg.gameId) || []
+      );
+
+      // Get all wishlist items
+      const allWishlistItems = await prisma.wishlistItem.findMany({
         where: { userId },
         include: {
           game: {
@@ -34,7 +52,28 @@ router.get(
         },
       });
 
-      res.json(wishlistItems);
+      // Filter out owned games and collect IDs to delete
+      const itemsToDelete: string[] = [];
+      const filteredItems = allWishlistItems.filter(item => {
+        if (ownedGameIds.has(item.gameId)) {
+          itemsToDelete.push(item.id);
+          return false;
+        }
+        return true;
+      });
+
+      // Delete owned games from wishlist
+      if (itemsToDelete.length > 0) {
+        await prisma.wishlistItem.deleteMany({
+          where: {
+            id: {
+              in: itemsToDelete,
+            },
+          },
+        });
+      }
+
+      res.json(filteredItems);
     } catch (error) {
       next(error);
     }

@@ -76,6 +76,29 @@ router.post(
         return;
       }
 
+      // Check if user already owns any of these games
+      let userLibrary = await prisma.library.findUnique({
+        where: { userId },
+        include: {
+          games: {
+            where: {
+              gameId: {
+                in: gameIds,
+              },
+            },
+          },
+        },
+      });
+
+      if (userLibrary && userLibrary.games.length > 0) {
+        const ownedGameIds = userLibrary.games.map(lg => lg.gameId);
+        const ownedGames = games.filter(g => ownedGameIds.includes(g.id));
+        res.status(400).json({ 
+          error: `You already own: ${ownedGames.map(g => g.title).join(', ')}` 
+        });
+        return;
+      }
+
       const totalAmount: Decimal = games.reduce(
         (sum: Decimal, game) => sum.add(game.price),
         new Decimal(0)
@@ -85,9 +108,9 @@ router.post(
         data: {
           userId,
           totalAmount,
-          orderStatus: 'PENDING',
+          orderStatus: 'COMPLETED',
           paymentMethod: 'CREDIT_CARD',
-          items: { // v2: orderItems (не items)
+          items: {
             create: games.map(game => ({
               gameId: game.id,
               price: game.price,
@@ -95,7 +118,7 @@ router.post(
           },
         },
         include: {
-          items: { // v2: orderItems
+          items: {
             include: {
               game: {
                 include: {
@@ -106,6 +129,69 @@ router.post(
           },
         },
       });
+
+      // Add games to user's library
+      let library = await prisma.library.findUnique({
+        where: { userId },
+      });
+
+      if (!library) {
+        library = await prisma.library.create({
+          data: { userId },
+          include: {
+            games: true,
+          },
+        });
+      }
+
+      // Add each game to library if not already there
+      const libraryGamesToCreate = [];
+      for (const game of games) {
+        try {
+          const existingLibraryGame = await prisma.libraryGame.findFirst({
+            where: {
+              libraryId: library!.id,
+              gameId: game.id,
+            },
+          });
+
+          if (!existingLibraryGame) {
+            libraryGamesToCreate.push({
+              libraryId: library!.id,
+              gameId: game.id,
+              purchasedAt: order.orderedAt,
+            });
+          }
+        } catch (error) {
+          // Silently continue if check fails
+        }
+      }
+
+      // Create all library games in batch
+      if (libraryGamesToCreate.length > 0) {
+        try {
+          await prisma.libraryGame.createMany({
+            data: libraryGamesToCreate,
+            skipDuplicates: true,
+          });
+        } catch (error) {
+          // Don't fail the order if library update fails
+        }
+      }
+
+      // Remove purchased games from wishlist
+      for (const game of games) {
+        try {
+          await prisma.wishlistItem.deleteMany({
+            where: {
+              userId,
+              gameId: game.id,
+            },
+          });
+        } catch (error) {
+          // Silently continue if deletion fails
+        }
+      }
 
       res.status(201).json(order);
     } catch (error) {
