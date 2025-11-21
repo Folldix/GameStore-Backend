@@ -3,7 +3,8 @@
 import { Router, Response, NextFunction } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
-import { authenticate, AuthRequest } from '../middleware/auth';
+import { authenticate, AuthRequest, authorizeRoles } from '../middleware/auth';
+import { HttpError } from '../utils/httpError';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -16,32 +17,14 @@ const addToCartSchema = z.object({
 router.get(
   '/',
   authenticate,
+  authorizeRoles('CUSTOMER', 'ADMIN'),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.userId;
 
-      let cart = await prisma.shoppingCart.findUnique({
-        where: { userId },
-        include: {
-          items: {
-            include: {
-              game: {
-                include: {
-                  systemRequirements: true,
-                },
-              },
-            },
-          },
-        },
-      });
-
-      // Create cart if doesn't exist
-      if (!cart) {
-        cart = await prisma.shoppingCart.create({
-          data: {
-            userId,
-            totalAmount: 0,
-          },
+      const cart = await prisma.$transaction(async tx => {
+        let existingCart = await tx.shoppingCart.findUnique({
+          where: { userId },
           include: {
             items: {
               include: {
@@ -54,61 +37,80 @@ router.get(
             },
           },
         });
-      }
 
-      // Get user's library to check for owned games
-      const library = await prisma.library.findUnique({
-        where: { userId },
-        include: {
-          games: {
-            select: {
-              gameId: true,
+        if (!existingCart) {
+          existingCart = await tx.shoppingCart.create({
+            data: {
+              userId,
+              totalAmount: 0,
             },
-          },
-        },
-      });
-
-      // Get all owned game IDs
-      const ownedGameIds = new Set(
-        library?.games.map(lg => lg.gameId) || []
-      );
-
-      // Filter out owned games from cart items
-      const itemsToDelete: string[] = [];
-      let totalToSubtract = 0;
-      const filteredItems = cart.items.filter(item => {
-        if (ownedGameIds.has(item.gameId)) {
-          itemsToDelete.push(item.id);
-          totalToSubtract += Number(item.price);
-          return false;
+            include: {
+              items: {
+                include: {
+                  game: {
+                    include: {
+                      systemRequirements: true,
+                    },
+                  },
+                },
+              },
+            },
+          });
         }
-        return true;
+
+        const library = await tx.library.findUnique({
+          where: { userId },
+          include: {
+            games: {
+              select: {
+                gameId: true,
+              },
+            },
+          },
+        });
+
+        const ownedGameIds = new Set(
+          library?.games.map(lg => lg.gameId) || []
+        );
+
+        const itemsToDelete: string[] = [];
+        let totalToSubtract = 0;
+        const filteredItems = existingCart.items.filter(item => {
+          if (ownedGameIds.has(item.gameId)) {
+            itemsToDelete.push(item.id);
+            totalToSubtract += Number(item.price);
+            return false;
+          }
+          return true;
+        });
+
+        if (itemsToDelete.length > 0) {
+          await tx.cartItem.deleteMany({
+            where: {
+              id: {
+                in: itemsToDelete,
+              },
+            },
+          });
+
+          const updatedCart = await tx.shoppingCart.update({
+            where: { id: existingCart.id },
+            data: {
+              totalAmount: {
+                decrement: totalToSubtract,
+              },
+            },
+          });
+
+          return {
+            ...existingCart,
+            items: filteredItems,
+            totalAmount: updatedCart.totalAmount,
+          };
+        }
+
+        return existingCart;
       });
-
-      // Delete owned games from cart
-      if (itemsToDelete.length > 0) {
-        await prisma.cartItem.deleteMany({
-          where: {
-            id: {
-              in: itemsToDelete,
-            },
-          },
-        });
-
-        // Update cart total
-        const updatedCart = await prisma.shoppingCart.update({
-          where: { id: cart.id },
-          data: {
-            totalAmount: {
-              decrement: totalToSubtract,
-            },
-          },
-        });
-
-        // Update cart object for response
-        cart.items = filteredItems;
-        cart.totalAmount = updatedCart.totalAmount;
-      }
 
       res.json(cart);
     } catch (error) {
@@ -121,89 +123,85 @@ router.get(
 router.post(
   '/items',
   authenticate,
+  authorizeRoles('CUSTOMER', 'ADMIN'),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.userId;
       const { gameId } = addToCartSchema.parse(req.body);
 
-      // Get or create cart
-      let cart = await prisma.shoppingCart.findUnique({
-        where: { userId },
-      });
+      const cartItem = await prisma.$transaction(async tx => {
+        let cart = await tx.shoppingCart.findUnique({
+          where: { userId },
+        });
 
-      if (!cart) {
-        cart = await prisma.shoppingCart.create({
-          data: {
-            userId,
-            totalAmount: 0,
+        if (!cart) {
+          cart = await tx.shoppingCart.create({
+            data: {
+              userId,
+              totalAmount: 0,
+            },
+          });
+        }
+
+        const game = await tx.game.findUnique({
+          where: { id: gameId },
+        });
+
+        if (!game) {
+          throw new HttpError(404, 'Game not found');
+        }
+
+        const existingItem = await tx.cartItem.findFirst({
+          where: {
+            cartId: cart.id,
+            gameId,
           },
         });
-      }
 
-      // Check if game exists
-      const game = await prisma.game.findUnique({
-        where: { id: gameId },
-      });
+        if (existingItem) {
+          throw new HttpError(400, 'Game already in cart');
+        }
 
-      if (!game) {
-        res.status(404).json({ error: 'Game not found' });
-        return;
-      }
-
-      // Check if already in cart
-      const existingItem = await prisma.cartItem.findFirst({
-        where: {
-          cartId: cart.id,
-          gameId,
-        },
-      });
-
-      if (existingItem) {
-        res.status(400).json({ error: 'Game already in cart' });
-        return;
-      }
-
-      // Check if user already owns the game
-      const library = await prisma.library.findUnique({
-        where: { userId },
-        include: {
-          games: {
-            where: { gameId },
-          },
-        },
-      });
-
-      if (library && library.games.length > 0) {
-        res.status(400).json({ error: 'You already own this game' });
-        return;
-      }
-
-      // Add to cart
-      const price = game.discountPrice || game.price;
-      
-      const cartItem = await prisma.cartItem.create({
-        data: {
-          cartId: cart.id,
-          gameId,
-          price,
-        },
-        include: {
-          game: {
-            include: {
-              systemRequirements: true,
+        const library = await tx.library.findUnique({
+          where: { userId },
+          include: {
+            games: {
+              where: { gameId },
             },
           },
-        },
-      });
+        });
 
-      // Update cart total
-      await prisma.shoppingCart.update({
-        where: { id: cart.id },
-        data: {
-          totalAmount: {
-            increment: price,
+        if (library && library.games.length > 0) {
+          throw new HttpError(400, 'You already own this game');
+        }
+
+        const price = game.discountPrice ?? game.price;
+
+        const createdItem = await tx.cartItem.create({
+          data: {
+            cartId: cart.id,
+            gameId,
+            price,
           },
-        },
+          include: {
+            game: {
+              include: {
+                systemRequirements: true,
+              },
+            },
+          },
+        });
+
+        await tx.shoppingCart.update({
+          where: { id: cart.id },
+          data: {
+            totalAmount: {
+              increment: price,
+            },
+          },
+        });
+
+        return createdItem;
       });
 
       res.status(201).json(cartItem);
@@ -217,41 +215,40 @@ router.post(
 router.delete(
   '/items/:itemId',
   authenticate,
+  authorizeRoles('CUSTOMER', 'ADMIN'),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.userId;
       const { itemId } = req.params;
 
-      const cartItem = await prisma.cartItem.findUnique({
-        where: { id: itemId },
-        include: {
-          cart: true,
-        },
-      });
-
-      if (!cartItem) {
-        res.status(404).json({ error: 'Cart item not found' });
-        return;
-      }
-
-      if (cartItem.cart.userId !== userId) {
-        res.status(403).json({ error: 'Not your cart' });
-        return;
-      }
-
-      // Delete item
-      await prisma.cartItem.delete({
-        where: { id: itemId },
-      });
-
-      // Update cart total
-      await prisma.shoppingCart.update({
-        where: { id: cartItem.cartId },
-        data: {
-          totalAmount: {
-            decrement: cartItem.price,
+      await prisma.$transaction(async tx => {
+        const cartItem = await tx.cartItem.findUnique({
+          where: { id: itemId },
+          include: {
+            cart: true,
           },
-        },
+        });
+
+        if (!cartItem) {
+          throw new HttpError(404, 'Cart item not found');
+        }
+
+        if (cartItem.cart.userId !== userId) {
+          throw new HttpError(403, 'Not your cart');
+        }
+
+        await tx.cartItem.delete({
+          where: { id: itemId },
+        });
+
+        await tx.shoppingCart.update({
+          where: { id: cartItem.cartId },
+          data: {
+            totalAmount: {
+              decrement: cartItem.price,
+            },
+          },
+        });
       });
 
       res.status(204).send();
@@ -265,28 +262,28 @@ router.delete(
 router.delete(
   '/',
   authenticate,
+  authorizeRoles('CUSTOMER', 'ADMIN'),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.userId;
 
-      const cart = await prisma.shoppingCart.findUnique({
-        where: { userId },
-      });
+      await prisma.$transaction(async tx => {
+        const cart = await tx.shoppingCart.findUnique({
+          where: { userId },
+        });
 
-      if (!cart) {
-        res.status(404).json({ error: 'Cart not found' });
-        return;
-      }
+        if (!cart) {
+          throw new HttpError(404, 'Cart not found');
+        }
 
-      // Delete all items
-      await prisma.cartItem.deleteMany({
-        where: { cartId: cart.id },
-      });
+        await tx.cartItem.deleteMany({
+          where: { cartId: cart.id },
+        });
 
-      // Reset total
-      await prisma.shoppingCart.update({
-        where: { id: cart.id },
-        data: { totalAmount: 0 },
+        await tx.shoppingCart.update({
+          where: { id: cart.id },
+          data: { totalAmount: 0 },
+        });
       });
 
       res.status(204).send();

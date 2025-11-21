@@ -3,8 +3,9 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
-import { authenticate, AuthRequest } from '../middleware/auth';
+import { authenticate, AuthRequest, authorizeRoles } from '../middleware/auth';
 import { verifyToken } from '../utils/auth';
+import { HttpError } from '../utils/httpError';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -82,78 +83,73 @@ router.get(
 router.post(
   '/',
   authenticate,
+  authorizeRoles('CUSTOMER', 'ADMIN'),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.userId;
       const { gameId, rating, comment } = reviewSchema.parse(req.body);
 
-      // Check if game exists
-      const game = await prisma.game.findUnique({
-        where: { id: gameId },
-      });
+      const review = await prisma.$transaction(async tx => {
+        const game = await tx.game.findUnique({
+          where: { id: gameId },
+        });
 
-      if (!game) {
-        res.status(404).json({ error: 'Game not found' });
-        return;
-      }
+        if (!game) {
+          throw new HttpError(404, 'Game not found');
+        }
 
-      // Check if user owns the game
-      const library = await prisma.library.findUnique({
-        where: { userId },
-        include: {
-          games: {
-            where: { gameId },
-          },
-        },
-      });
-
-      const isVerifiedPurchase = library && library.games.length > 0;
-
-      // Check if user already reviewed this game
-      const existingReview = await prisma.review.findUnique({
-        where: {
-          userId_gameId: {
-            userId,
-            gameId,
-          },
-        },
-      });
-
-      if (existingReview) {
-        res.status(400).json({ error: 'You already reviewed this game' });
-        return;
-      }
-
-      // Create review
-      const review = await prisma.review.create({
-        data: {
-          userId,
-          gameId,
-          rating,
-          comment,
-          isVerifiedPurchase: isVerifiedPurchase || false,
-        },
-        include: {
-          user: {
-            select: {
-              id: true,
-              username: true,
+        const library = await tx.library.findUnique({
+          where: { userId },
+          include: {
+            games: {
+              where: { gameId },
             },
           },
-        },
-      });
+        });
 
-      // Update game rating
-      const allReviews = await prisma.review.findMany({
-        where: { gameId },
-      });
+        const isVerifiedPurchase = library && library.games.length > 0;
 
-      const avgRating =
-        allReviews.reduce((sum, r) => sum + r.rating, 0) / allReviews.length;
+        const existingReview = await tx.review.findUnique({
+          where: {
+            userId_gameId: {
+              userId,
+              gameId,
+            },
+          },
+        });
 
-      await prisma.game.update({
-        where: { id: gameId },
-        data: { rating: avgRating },
+        if (existingReview) {
+          throw new HttpError(400, 'You already reviewed this game');
+        }
+        const createdReview = await tx.review.create({
+          data: {
+            userId,
+            gameId,
+            rating,
+            comment,
+            isVerifiedPurchase: isVerifiedPurchase || false,
+          },
+          include: {
+            user: {
+              select: {
+                id: true,
+                username: true,
+              },
+            },
+          },
+        });
+
+        const aggregate = await tx.review.aggregate({
+          where: { gameId },
+          _avg: { rating: true },
+        });
+
+        await tx.game.update({
+          where: { id: gameId },
+          data: { rating: aggregate._avg.rating ?? 0 },
+        });
+
+        return createdReview;
       });
 
       res.status(201).json(review);
@@ -167,6 +163,7 @@ router.post(
 router.patch(
   '/:reviewId',
   authenticate,
+  authorizeRoles('CUSTOMER', 'ADMIN'),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.userId;
@@ -183,42 +180,41 @@ router.patch(
       });
 
       if (!review) {
-        res.status(404).json({ error: 'Review not found' });
-        return;
+        throw new HttpError(404, 'Review not found');
       }
 
       if (review.userId !== userId) {
-        res.status(403).json({ error: 'Not your review' });
-        return;
+        throw new HttpError(403, 'Not your review');
       }
 
-      const updated = await prisma.review.update({
-        where: { id: reviewId },
-        data: {
-          ...(rating && { rating }),
-          ...(comment && { comment }),
-        },
-        include: {
-          user: {
-            select: {
-              id: true,
-              username: true,
+      const updated = await prisma.$transaction(async tx => {
+        const updatedReview = await tx.review.update({
+          where: { id: reviewId },
+          data: {
+            ...(rating && { rating }),
+            ...(comment && { comment }),
+          },
+          include: {
+            user: {
+              select: {
+                id: true,
+                username: true,
+              },
             },
           },
-        },
-      });
+        });
 
-      // Update game rating
-      const allReviews = await prisma.review.findMany({
-        where: { gameId: review.gameId },
-      });
+        const aggregate = await tx.review.aggregate({
+          where: { gameId: review.gameId },
+          _avg: { rating: true },
+        });
 
-      const avgRating =
-        allReviews.reduce((sum, r) => sum + r.rating, 0) / allReviews.length;
+        await tx.game.update({
+          where: { id: review.gameId },
+          data: { rating: aggregate._avg.rating ?? 0 },
+        });
 
-      await prisma.game.update({
-        where: { id: review.gameId },
-        data: { rating: avgRating },
+        return updatedReview;
       });
 
       res.json(updated);
@@ -232,6 +228,7 @@ router.patch(
 router.delete(
   '/:reviewId',
   authenticate,
+  authorizeRoles('CUSTOMER', 'ADMIN'),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.userId;
@@ -242,38 +239,28 @@ router.delete(
       });
 
       if (!review) {
-        res.status(404).json({ error: 'Review not found' });
-        return;
+        throw new HttpError(404, 'Review not found');
       }
 
       if (review.userId !== userId) {
-        res.status(403).json({ error: 'Not your review' });
-        return;
+        throw new HttpError(403, 'Not your review');
       }
 
-      await prisma.review.delete({
-        where: { id: reviewId },
-      });
-
-      // Update game rating
-      const allReviews = await prisma.review.findMany({
-        where: { gameId: review.gameId },
-      });
-
-      if (allReviews.length > 0) {
-        const avgRating =
-          allReviews.reduce((sum, r) => sum + r.rating, 0) / allReviews.length;
-
-        await prisma.game.update({
-          where: { id: review.gameId },
-          data: { rating: avgRating },
+      await prisma.$transaction(async tx => {
+        await tx.review.delete({
+          where: { id: reviewId },
         });
-      } else {
-        await prisma.game.update({
-          where: { id: review.gameId },
-          data: { rating: 0 },
+
+        const aggregate = await tx.review.aggregate({
+          where: { gameId: review.gameId },
+          _avg: { rating: true },
         });
-      }
+
+        await tx.game.update({
+          where: { id: review.gameId },
+          data: { rating: aggregate._avg.rating ?? 0 },
+        });
+      });
 
       res.status(204).send();
     } catch (error) {
@@ -286,24 +273,22 @@ router.delete(
 router.post(
   '/:reviewId/helpful',
   authenticate,
+  authorizeRoles('CUSTOMER', 'ADMIN'),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const { reviewId } = req.params;
       const userId = req.user!.userId;
 
-      // Check if user already voted
-      const existingVote = await prisma.reviewHelpfulVote.findUnique({
-        where: {
-          userId_reviewId: {
-            userId,
-            reviewId,
-          },
-        },
+      const reviewExists = await prisma.review.findUnique({
+        where: { id: reviewId },
       });
 
-      if (existingVote) {
-        // Remove vote (unlike)
-        await prisma.reviewHelpfulVote.delete({
+      if (!reviewExists) {
+        throw new HttpError(404, 'Review not found');
+      }
+
+      const response = await prisma.$transaction(async tx => {
+        const existingVote = await tx.reviewHelpfulVote.findUnique({
           where: {
             userId_reviewId: {
               userId,
@@ -312,54 +297,64 @@ router.post(
           },
         });
 
-        // Decrement helpful count
-        const review = await prisma.review.update({
-          where: { id: reviewId },
-          data: {
-            helpfulCount: {
-              decrement: 1,
+        if (existingVote) {
+          await tx.reviewHelpfulVote.delete({
+            where: {
+              userId_reviewId: {
+                userId,
+                reviewId,
+              },
             },
-          },
-          include: {
-            helpfulVotes: {
-              where: { userId },
-            },
-          },
-        });
+          });
 
-        res.json({
-          ...review,
-          isLiked: false,
-        });
-      } else {
-        // Add vote (like)
-        await prisma.reviewHelpfulVote.create({
-          data: {
-            userId,
-            reviewId,
-          },
-        });
-
-        // Increment helpful count
-        const review = await prisma.review.update({
-          where: { id: reviewId },
-          data: {
-            helpfulCount: {
-              increment: 1,
+          const review = await tx.review.update({
+            where: { id: reviewId },
+            data: {
+              helpfulCount: {
+                decrement: 1,
+              },
             },
-          },
-          include: {
-            helpfulVotes: {
-              where: { userId },
+            include: {
+              helpfulVotes: {
+                where: { userId },
+              },
             },
-          },
-        });
+          });
 
-        res.json({
-          ...review,
-          isLiked: true,
-        });
-      }
+          return {
+            ...review,
+            isLiked: false,
+          };
+        } else {
+          await tx.reviewHelpfulVote.create({
+            data: {
+              userId,
+              reviewId,
+            },
+          });
+
+          const review = await tx.review.update({
+            where: { id: reviewId },
+            data: {
+              helpfulCount: {
+                increment: 1,
+              },
+            },
+            include: {
+              helpfulVotes: {
+                where: { userId },
+              },
+            },
+          });
+
+          return {
+            ...review,
+            isLiked: true,
+          };
+        }
+      });
+
+      res.json(response);
     } catch (error) {
       next(error);
     }

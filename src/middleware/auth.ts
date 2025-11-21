@@ -35,20 +35,20 @@ export const authenticate = (
   }
 };
 
-export const isAdmin = (
-  req: AuthRequest,
-  res: Response,
-  next: NextFunction
-): void => {
-  if (!req.user) {
-    res.status(401).json({ error: 'Authentication required' });
-    return;
-  }
+export const authorizeRoles =
+  (...allowedRoles: string[]) =>
+  (req: AuthRequest, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
 
-  if (req.user.role !== 'ADMIN') {
-    res.status(403).json({ error: 'Admin access required' });
-    return;
-  }
+    if (!allowedRoles.includes(req.user.role)) {
+      res.status(403).json({ error: 'Insufficient permissions' });
+      return;
+    }
 
-  next();
-};
+    next();
+  };
+
+export const isAdmin = authorizeRoles('ADMIN');

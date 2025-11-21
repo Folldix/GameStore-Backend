@@ -3,6 +3,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 import { Prisma } from '@prisma/client';
+import { HttpError } from '../utils/httpError';
 
 export const errorHandler = (
   error: Error,
@@ -11,6 +12,13 @@ export const errorHandler = (
   next: NextFunction
 ): void => {
   console.error('Error:', error);
+
+  if (error instanceof HttpError) {
+    res.status(error.status).json({
+      error: error.message,
+    });
+    return;
+  }
 
   // Zod validation errors
   if (error instanceof ZodError) {

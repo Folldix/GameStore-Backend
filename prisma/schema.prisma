@@ -89,6 +89,7 @@ model User {
   library          Library?
   orders           Order[]
   reviews          Review[]
+  reviewHelpfulVotes ReviewHelpfulVote[]
   notifications    Notification[]
   wishlist         WishlistItem[]
   
@@ -268,8 +269,23 @@ model Review {
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
+  helpfulVotes       ReviewHelpfulVote[]
+
   @@unique([userId, gameId])
   @@map("reviews")
+}
+
+model ReviewHelpfulVote {
+  id        String @id @default(uuid())
+  userId    String
+  reviewId  String
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  review    Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, reviewId])
+  @@map("review_helpful_votes")
 }
 
 // Promotion

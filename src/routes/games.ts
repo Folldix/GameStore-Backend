@@ -13,7 +13,7 @@ const gameSchema = z.object({
   title: z.string().min(1),
   description: z.string().min(1),
   price: z.number().positive(),
-  genre: z.string().uuid(), // v2: genreId замість genre string
+  genre: z.string().min(1), // Genre as string (not UUID)
   developer: z.string().min(1),
   publisher: z.string().min(1),
   releaseDate: z.string().datetime(),
@@ -123,13 +123,23 @@ router.put(
         return;
       }
 
-      const updateData: any = { ...data };
+      const updateData: any = {};
+      if (data.title) updateData.title = data.title;
+      if (data.description) updateData.description = data.description;
+      if (data.price) updateData.price = data.price;
+      if (data.genre) updateData.genre = data.genre;
+      if (data.developer) updateData.developer = data.developer;
+      if (data.publisher) updateData.publisher = data.publisher;
       if (data.releaseDate) {
-        updateData.releaseDate = new Date(data.releaseDate);
+        updateData.releasedAt = new Date(data.releaseDate);
       }
       if (data.downloadSize) {
         updateData.downloadSize = BigInt(data.downloadSize);
       }
+      if (data.coverImage) updateData.coverImage = data.coverImage;
+      if (data.screenshots) updateData.screenshots = data.screenshots;
+      if (data.videoTrailer !== undefined) updateData.videoTrailer = data.videoTrailer;
+      if (data.ageRating) updateData.ageRating = data.ageRating;
 
       const game = await prisma.game.update({
         where: { id },
